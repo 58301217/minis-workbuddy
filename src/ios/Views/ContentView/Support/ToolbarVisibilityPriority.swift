@@ -4,6 +4,14 @@
 //
 //  [UI-261024-01] Toolbar item priorities, applied where the OS has them.
 //
+//  NOTE (1.16 port): `ToolbarItemVisibilityPriority` and
+//  `ToolbarContent.visibilityPriority(_:)` are iOS 27 SDK APIs. This build
+//  uses the iOS 26 SDK, which does not declare them, so the availability
+//  branch below cannot be type-checked. Priorities therefore degrade to a
+//  no-op: every system keeps its usual toolbar behaviour. On iOS 27+ devices
+//  the only difference is that overflow ordering falls back to the system's
+//  default instead of the priorities passed at the call sites.
+//
 
 import SwiftUI
 
@@ -16,26 +24,13 @@ enum MinisToolbarPriority {
     case low, standard, high
     /// Above every other item: the last to leave the bar.
     case highest
-
-    @available(iOS 27.0, *)
-    fileprivate var system: ToolbarItemVisibilityPriority {
-        switch self {
-        case .low: .low
-        case .standard: .automatic
-        case .high: .high
-        case .highest: ToolbarItemVisibilityPriority(higherThan: .high)
-        }
-    }
 }
 
 extension ToolbarContent {
-    /// See `MinisToolbarPriority`.
+    /// See `MinisToolbarPriority`. A no-op on the iOS 26 SDK build (see the
+    /// note at the top of this file).
     @ToolbarContentBuilder
     func minisVisibilityPriority(_ priority: MinisToolbarPriority) -> some ToolbarContent {
-        if #available(iOS 27.0, *) {
-            self.visibilityPriority(priority.system)
-        } else {
-            self
-        }
+        self
     }
 }
