@@ -64,6 +64,7 @@ jobs:
           GOEXPERIMENT: jsonv2
         run: |
           set -e
+          chmod +x deps/*.sh
           ./deps/build_lame.sh
           ./deps/build_ffmpeg.sh
           ./deps/build_ish.sh
