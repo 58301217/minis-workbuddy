@@ -362,8 +362,10 @@ struct ProviderInstanceDetailView: View {
             ProviderQuotaSection(instance: instance, consoleURL: $quotaConsoleURL)
 
             // MARK: WorkBuddy Benefits (M3/M4)
-            // 积分池与每日签到面板，直连 Hub 的 /v1/workbuddy/* 端点。
-            if instance.providerType == .workBuddy {
+            // 积分池与每日签到面板。WorkBuddy 类型始终显示；此外 OpenAI 类型若
+            // base URL 指向 WorkBuddy2API 网关（.ts.net 或 localhost 本地反代），
+            // 说明它在用网关的 cn:/global: 模型，也显示签到面板。
+            if instance.providerType == .workBuddy || WorkBuddyBenefitsAPI.isWorkBuddyGateway(instance) {
                 WorkBuddyBenefitsSection(instance: instance)
             }
 
