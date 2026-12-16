@@ -423,7 +423,7 @@ enum LLMProviderFactory {
     /// Mirrors makeXAIProvider: custom base (defaulting to the Hub) through
     /// OpenAIProvider. API-key only; there is no OAuth branch.
     static func makeWorkBuddyProvider(instance: ProviderInstance, model: LLMModel) -> OpenAIProvider {
-        let customBase = instance.effectiveCustomBaseURL ?? "https://fondness-paparazzi-passage.ngrok-free.dev"
+        let customBase = instance.effectiveCustomBaseURL ?? "https://pcfeng.tail8192ef.ts.net"
         let appendV1 = instance.effectiveCustomBaseURL == nil ? true : instance.appendV1Suffix
         let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) ?? ""
         let provider = OpenAIProvider(apiKey: key, model: model, customBaseURL: customBase, appendV1Suffix: appendV1)
@@ -606,7 +606,7 @@ enum WorkBuddyBenefitsAPI {
     /// 自动签到开关（`@AppStorage` 与后台任务共用）。
     static let autoCheckinKey = "workBuddyAutoCheckinEnabled"
 
-    private static let defaultBase = "https://fondness-paparazzi-passage.ngrok-free.dev"
+    private static let defaultBase = "https://pcfeng.tail8192ef.ts.net"
     private static let autoDayKeyPrefix = "workBuddyAutoCheckinDay."
     private static let log = AppLogger(category: "WorkBuddy")
 
@@ -637,11 +637,26 @@ enum WorkBuddyBenefitsAPI {
 
     // MARK: Requests
 
+    /// 构造请求。兼容两代 Hub：
+    /// - 旧 FastAPI Hub：`/v1/workbuddy/*`，路径相对 `/v1`；
+    /// - 新 WorkBuddy2API 网关：`/panel/api/*`，路径相对根（不带 `/v1`）。
+    /// 判据：customBaseURL 指向的主机若以 `.ts.net`（Tailscale）结尾，或显式包含
+    /// `/panel`，视为新网关；否则沿用旧 Hub 行为。这样老的 ngrok 实例即使恢复
+    /// 也能继续工作，新 Tailscale 网关走新接口。
+    private static func isPanelGateway(_ instance: ProviderInstance) -> Bool {
+        let raw = (instance.effectiveCustomBaseURL ?? defaultBase).lowercased()
+        if raw.contains("/panel") { return true }
+        if let host = URL(string: raw)?.host?.lowercased(), host.hasSuffix(".ts.net") { return true }
+        return false
+    }
+
     private static func makeRequest(instance: ProviderInstance, method: String, path: String) -> URLRequest? {
+        let panel = isPanelGateway(instance)
         let resolved = instance.resolvedBaseURL(default: defaultBase)
         var base = resolved.url
-        if resolved.appendV1 { base += "/v1" }
-        guard let url = URL(string: base + path) else { return nil }
+        if resolved.appendV1 && !panel { base += "/v1" }
+        let fullPath = panel ? "/panel/api" + path : path
+        guard let url = URL(string: base + fullPath) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 45
@@ -716,6 +731,39 @@ enum WorkBuddyBenefitsAPI {
     // MARK: Endpoints
 
     static func fetchQuota(instance: ProviderInstance) async throws -> WorkBuddyQuotaSnapshot {
+        if isPanelGateway(instance) {
+            // 新网关：GET /panel/api/overview → accounts[] 每项含
+            // uid / nickname / realm / credits / credits_total / checkin_done
+            let json = try await send(instance: instance, method: "GET", path: "/overview")
+            let rows = json["accounts"] as? [[String: Any]] ?? []
+            let accounts = rows.map { row -> WorkBuddyQuotaAccount in
+                let uid = string(row["uid"])
+                let total = double(row["credits_total"])
+                return WorkBuddyQuotaAccount(
+                    uid: uid,
+                    nickname: string(row["nickname"], fallback: String(uid.prefix(8))),
+                    realm: string(row["realm"]),
+                    remain: double(row["credits"]),
+                    used: total > 0 ? max(0, total - double(row["credits"])) : 0,
+                    size: total,
+                    isPaidUser: bool(row["enterprise"])
+                )
+            }
+            // 跨域积分不能相加（cn/global 不同源），这里只做展示用合计。
+            let remain = accounts.reduce(0) { $0 + $1.remain }
+            let sized = accounts.filter { $0.size > 0 }
+            let used = sized.reduce(0) { $0 + $1.used }
+            let total = sized.reduce(0) { $0 + $1.size }
+            return WorkBuddyQuotaSnapshot(
+                unit: "credit",
+                accounts: accounts,
+                totalRemain: remain,
+                totalUsed: used,
+                totalSize: total,
+                generatedISO: string(json["balance_refreshed_at"])
+            )
+        }
+        // 旧 Hub 路径（保留兼容）
         let json = try await send(instance: instance, method: "GET", path: "/workbuddy/quota")
         let rows = json["accounts"] as? [[String: Any]] ?? []
         let accounts = rows.map { row -> WorkBuddyQuotaAccount in
@@ -742,6 +790,27 @@ enum WorkBuddyBenefitsAPI {
     }
 
     static func fetchCheckinStatus(instance: ProviderInstance) async throws -> [WorkBuddyCheckinAccount] {
+        if isPanelGateway(instance) {
+            // 新网关：签到状态合并在 overview.accounts[].checkin_done 里。
+            let json = try await send(instance: instance, method: "GET", path: "/overview")
+            let rows = json["accounts"] as? [[String: Any]] ?? []
+            return rows.map { row -> WorkBuddyCheckinAccount in
+                let uid = string(row["uid"])
+                let realm = string(row["realm"])
+                return WorkBuddyCheckinAccount(
+                    uid: uid,
+                    nickname: string(row["nickname"], fallback: String(uid.prefix(8))),
+                    realm: realm == "global" ? "intl" : realm,
+                    kind: realm == "global" ? "daily_chat" : "signin",
+                    checkedIn: bool(row["checkin_done"]),
+                    streakDays: int(row["checkin_streak"]),
+                    todayCredit: 0,
+                    dailyCredit: 0,
+                    autoDone: false,
+                    autoPending: []
+                )
+            }
+        }
         let json = try await send(instance: instance, method: "GET", path: "/workbuddy/checkin/status")
         let rows = json["accounts"] as? [[String: Any]] ?? []
         return rows.map { row -> WorkBuddyCheckinAccount in
@@ -763,6 +832,30 @@ enum WorkBuddyBenefitsAPI {
 
     /// 执行签到 / 每日福利。Hub 端当天幂等：已完成的项直接跳过。
     static func checkin(instance: ProviderInstance, auto: Bool) async throws -> WorkBuddyCheckinReport {
+        if isPanelGateway(instance) {
+            // 新网关：POST /panel/api/checkin_all 异步触发全量签到（同面板“全部签到”按钮），
+            // 立即返回 {"ok":true,"started":true}；实际结果看 overview 的 checkin_done。
+            let json = try await send(
+                instance: instance,
+                method: "POST",
+                path: "/checkin_all",
+                body: nil
+            )
+            let started = bool(json["ok"]) && bool(json["started"])
+            let message = started ? "已触发全量签到，请稍后刷新查看结果" : "签到请求未受理"
+            return WorkBuddyCheckinReport(
+                date: todayString(),
+                earned: 0,
+                results: [WorkBuddyCheckinResult(
+                    uid: "",
+                    nickname: "",
+                    ok: started,
+                    skipped: false,
+                    message: message,
+                    earned: 0
+                )]
+            )
+        }
         let json = try await send(
             instance: instance,
             method: "POST",
