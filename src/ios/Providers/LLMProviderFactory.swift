@@ -647,6 +647,9 @@ enum WorkBuddyBenefitsAPI {
         let raw = (instance.effectiveCustomBaseURL ?? defaultBase).lowercased()
         if raw.contains("/panel") { return true }
         if let host = URL(string: raw)?.host?.lowercased(), host.hasSuffix(".ts.net") { return true }
+        // 本地反代 WorkBuddyLocal（127.0.0.1:7863）也是 WorkBuddy2API 面板网关
+        if let host = URL(string: raw)?.host?.lowercased(),
+           host == "127.0.0.1" || host == "localhost" { return true }
         return false
     }
 
