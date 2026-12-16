@@ -653,6 +653,11 @@ enum WorkBuddyBenefitsAPI {
         return false
     }
 
+    /// 供界面判断：该实例是否指向 WorkBuddy2API 网关（含本地反代）。
+    static func isWorkBuddyGateway(_ instance: ProviderInstance) -> Bool {
+        return isPanelGateway(instance)
+    }
+
     private static func makeRequest(instance: ProviderInstance, method: String, path: String) -> URLRequest? {
         let panel = isPanelGateway(instance)
         let resolved = instance.resolvedBaseURL(default: defaultBase)
