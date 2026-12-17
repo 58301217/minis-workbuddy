@@ -2217,6 +2217,20 @@ struct PastableTextView: UIViewRepresentable {
             coordinator.isSyncingFocus = true
             if wantsFocus {
                 DispatchQueue.main.async {
+                    // [FIX-keyboard-dismiss-repop] This block is queued
+                    // asynchronously while wantsFocus was true. If the user
+                    // dismissed the keyboard in the meantime, the dismiss key
+                    // resigns the text view and textViewDidEndEditing writes
+                    // the binding back to false. That queued block used to call
+                    // becomeFirstResponder unconditionally and pop the keyboard
+                    // straight back up ("收起马上弹回"). Honour the CURRENT
+                    // binding instead of the stale captured value.
+                    guard coordinator.parent.isFocused else {
+                        pasteLog.debug("[updateUIView] skipping queued becomeFirstResponder — binding cleared by external resign")
+                        coordinator.isSyncingFocus = false
+                        coordinator.lastRequestedFocus = false
+                        return
+                    }
                     // Only become first responder when no sheet /
                     // fullScreenCover is presented above this view.
                     // SwiftUI sheets share the same window on iOS, so
